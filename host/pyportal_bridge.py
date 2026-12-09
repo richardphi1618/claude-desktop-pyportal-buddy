@@ -1,7 +1,8 @@
 """PyPortal bridge -- runs on *Windows* Python (needs pyserial).
 
 Reads hook events (JSON lines) on stdin, keeps a small model of what each
-Claude Code session is doing, and streams state snapshots to the PyPortal over
+Claude Code or OpenCode session is doing (OpenCode events come from
+host/opencode-plugin in the same format), and streams state snapshots to the PyPortal over
 its USB serial console. Also logs whatever the PyPortal prints.
 
 Also watches Windows' now-playing info (System Media Transport Controls) and
@@ -199,7 +200,8 @@ class Model:
         elif name == "UserPromptSubmit":
             s.mode, s.detail = "thinking", "on it..."
         elif name == "PreToolUse":
-            s.tools += 1
+            if not ev.get("again"):   # OpenCode re-sends the tool after a permission reply
+                s.tools += 1
             s.mode, s.detail, s.pending = tool_mode(tool), label, label
             s.cmd = ev.get("cmd", "")
         elif name == "PostToolUse":
@@ -209,7 +211,8 @@ class Model:
             ntype = ev.get("ntype", "")
             if ntype == "permission_prompt" or not ntype and "permission" in msg.lower():
                 s.mode = "permission"
-                s.detail = ("OK? " + s.pending) if s.pending else msg
+                ask = ev.get("ask") or s.pending   # "ask": an OpenCode subagent's request
+                s.detail = ("OK? " + ask) if ask else msg
             elif ntype in WAIT_NTYPES or not ntype:
                 s.mode, s.detail = "waiting", msg or "waiting for you"
             # other types (agent_completed, auth_success, ...) don't need you

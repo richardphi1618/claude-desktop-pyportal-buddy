@@ -1,6 +1,7 @@
 # Claude Desktop Buddy (PyPortal)
 
-An animated buddy on an Adafruit PyPortal that shows what Claude Code is doing.
+An animated buddy on an Adafruit PyPortal that shows what Claude Code and
+OpenCode are doing (either one, or both at once).
 When Claude has been idle for 3 minutes, the screen falls back to a weather
 display. The PyPortal doesn't use Wi-Fi: the bridge on the PC fetches the weather
 and the local time and sends both over USB. While Spotify is playing, the buddy wears headphones. If
@@ -16,6 +17,11 @@ flowchart LR
         CC -- "hook event JSON (stdin)" --> HOOK
         HOOK -- "append one compact line" --> SPOOL
         HOOK -. "starts if not running" .-> START["host/start_bridge.sh"]
+        OC["OpenCode session(s)"]
+        PLUGIN["host/opencode-plugin"]
+        OC -- "server event stream" --> PLUGIN
+        PLUGIN -- "append the same lines" --> SPOOL
+        PLUGIN -. "starts if not running" .-> START
     end
 
     subgraph WIN["Windows"]
@@ -50,6 +56,7 @@ to the next session.
 ## Pieces
 - `device/`: CircuitPython code (`code.py`, `claude_buddy.py`, `weather_view.py`). It uses the fonts, icons and `weather_background.bmp` that are already on the device. Deploy with `./deploy.sh`, which finds the CIRCUITPY drive automatically.
 - `host/pyportal_hook.py`: registered for the SessionStart, UserPromptSubmit, Pre/PostToolUse, Notification, Stop, SubagentStop, PreCompact and SessionEnd hooks in `~/.claude/settings.json`. It also starts the bridge if it isn't running.
+- `host/opencode-plugin/`: the OpenCode equivalent of the hook (see [OpenCode](#opencode)).
 - Spotify: the bridge reads Windows' now-playing info (the same info as the volume flyout), so Spotify has to be playing on this PC. It needs `python.exe -m pip install winrt-Windows.Media.Control winrt-Windows.Foundation winrt-Windows.Foundation.Collections`. Without those packages the bridge still runs, just without music. To watch other players, change `MUSIC_APPS` in `pyportal_bridge.py`.
 - Weather: the bridge fetches OpenWeather every 10 minutes. It needs `host/weather_config.json` (gitignored), containing `{"token": "<OpenWeather API key>", "location": "Richmond,US", "units": "imperial"}` (`units` can be `metric`). Without that file the bridge still runs, but the weather screen stays on "Waiting for weather". The bridge also sends the PC's local time, which sets the PyPortal's clock. Weather updates only arrive while the bridge is running, and a Claude Code hook starts the bridge.
 - `host/start_bridge.sh`: start the bridge. Use `--stop` to stop it, or `--fg` to run it in the foreground. Log: `~/.claude/pyportal/bridge.log` (includes everything the PyPortal prints).
@@ -89,6 +96,35 @@ The bridge tracks every Claude Code session and shows one at a time:
 Tune `MIN_HOLD`, `DONE_HOLD`, `LIVE_FOR` and `OVERRIDE` in `host/pyportal_bridge.py`.
 
 <img src="docs/animations/sessions.gif" width="240"> <img src="docs/animations/tap.gif" width="240"> <img src="docs/animations/cooler.gif" width="240">
+
+## OpenCode
+`host/opencode-plugin/index.ts` is an OpenCode server plugin. It listens to OpenCode's event stream and appends the same lines as the Claude Code hook to `~/.claude/pyportal/events.jsonl`, so the bridge treats OpenCode sessions like Claude Code ones (they get their own dots, and both tools can run at once). Load it from `~/.config/opencode/opencode.json`:
+
+```jsonc
+{
+  "plugins": ["/home/<you>/personal_projects/claude_desktop_buddy/host/opencode-plugin"]
+}
+```
+
+OpenCode reloads plugins when the config is saved. The plugin has no dependencies.
+
+| OpenCode event | Buddy state |
+|---|---|
+| `session.created` | Hello |
+| `session.execution.started` | Thinking |
+| `session.tool.called` | the tool's animation (`read`, `shell`, `edit`, `subagent`, ... map to Read, Bash, Edit, Agent, ...) |
+| `permission.asked` | Needs you! |
+| `form.created` (a question) | Your turn |
+| `session.execution.succeeded` / `failed` / `interrupted` | All done |
+| `session.compaction.started` | Compacting |
+| `session.deleted` / `archived` | Goodnight |
+
+Differences from Claude Code:
+- Subagents run in child sessions in OpenCode. They don't get their own dot: the parent shows "Agent ...", and a subagent's permission prompt or question shows on the parent as "OK? WebFetch example.com".
+- After you answer a permission prompt, the buddy goes back to the tool that was waiting, not to Thinking.
+- OpenCode has no "idle for a minute" notification, so a finished session shows "All done" and never "Your turn".
+
+To remove it, delete the entry from `plugins`.
 
 ## Restore the original weather-only app
 Copy `pyportal_backup_*/code.py` back onto the CIRCUITPY drive. That app uses Wi-Fi and `secrets.py` again.

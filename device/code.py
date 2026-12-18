@@ -1,11 +1,11 @@
-# Claude Code buddy + weather display for the Adafruit PyPortal.
+# Desktop buddy + weather display for the Adafruit PyPortal.
 #
-# Shows an animated Claude buddy while Claude Code is active (state arrives as
-# JSON lines over USB serial from host/pyportal_bridge.py), and falls back to
-# a weather screen when Claude has been idle for a while.
+# Shows the CRT robot while a coding session is active (state arrives as JSON
+# lines over USB serial from host/pyportal_bridge.py), and falls back to a
+# weather screen when all sessions have been idle for a while.
 # No Wi-Fi: the bridge fetches the weather and sends it, plus the local time,
 # over the same USB serial link.
-# While Spotify plays, the buddy wears headphones; if Claude is idle it shows a
+# While Spotify plays, the buddy wears headphones; when idle it shows a
 # "listening" screen with the song and artist instead of the weather.
 import gc
 import sys
@@ -24,15 +24,19 @@ from weather_view import WeatherView  # pylint: disable=wrong-import-position
 from claude_buddy import ClaudeBuddy, BUSY_MODES  # pylint: disable=wrong-import-position
 
 # ---- settings ---------------------------------------------------------
-IDLE_TIMEOUT = 180        # s after Claude finishes before showing weather (keep IDLE_SHOWN in the bridge equal)
+IDLE_TIMEOUT = 180        # s idle before showing weather (keep IDLE_SHOWN in the bridge equal)
 BUSY_TIMEOUT = 1800       # s a busy/permission state may stay up without news
 THINK_TIMEOUT = 300       # s "thinking" may stay up without news (e.g. after Esc)
 BRIDGE_TIMEOUT = 20       # s of serial silence => bridge gone => weather
 TOUCH_EVERY = 0.05        # s between touchscreen reads
 TAP_GAP = 0.3             # s after a tap before another one counts
+FRAME_MS = 33             # aim for 30 fps, including time spent drawing
+TICKS_MASK = (1 << 29) - 1  # supervisor.ticks_ms() wraps at 2**29
+EPOCH_MS = 3600000        # keep floating-point seconds small on long uptimes
 
 display = board.DISPLAY
 display.rotation = 0
+display.auto_refresh = False
 
 pixel = neopixel.NeoPixel(board.NEOPIXEL, 1, brightness=0.15)
 pixel[0] = 0
@@ -45,8 +49,12 @@ touch = adafruit_touchscreen.Touchscreen(
     board.TOUCH_XL, board.TOUCH_XR, board.TOUCH_YD, board.TOUCH_YU,
     calibration=((5200, 59000), (5800, 57000)), size=(320, 240))
 buddy = ClaudeBuddy()
-buddy.hidden = True
 root.append(buddy)
+gfx.hidden = True
+buddy.cache_music_pose(display)
+buddy.hidden = True
+gfx.hidden = False
+display.auto_refresh = True
 gc.collect()
 print("buddy ready, mem free:", gc.mem_free())
 
@@ -93,7 +101,7 @@ class SerialLines:
             return None
 
 
-def claude_wanted(snap, rx, now):
+def session_wanted(snap, rx, now):
     if snap is None or now - rx > BRIDGE_TIMEOUT:
         return False
     if now - rx < snap.get("ov", 0):      # a tap picked this session: keep it up
@@ -124,7 +132,7 @@ def music_playing(snap, rx, now):
 
 serial_in = SerialLines()
 snap, snap_rx = None, 0.0
-showing_claude = False
+showing_buddy = False
 clock_drawn = -100.0
 touch_at = tap_at = 0.0
 touching = False
@@ -132,10 +140,26 @@ touching = False
 gc_at = 0.0
 mem_report_at = 0.0
 mem_errors = []
+epoch = supervisor.ticks_ms()
 
 while True:
     try:
-        now = time.monotonic()
+        # Large time.monotonic() floats can advance in half-second jumps after
+        # weeks of uptime. Subtract integer ticks before converting to seconds.
+        frame = supervisor.ticks_ms()
+        elapsed = (frame - epoch) & TICKS_MASK
+        if elapsed >= EPOCH_MS:
+            epoch = (epoch + EPOCH_MS) & TICKS_MASK
+            shift = EPOCH_MS // 1000
+            buddy.rebase(shift)
+            snap_rx -= shift
+            clock_drawn -= shift
+            touch_at -= shift
+            tap_at -= shift
+            gc_at -= shift
+            mem_report_at -= shift
+            elapsed -= EPOCH_MS
+        now = elapsed / 1000
         s = serial_in.poll()
         if s is not None:
             snap, snap_rx = s, now
@@ -145,12 +169,13 @@ while True:
             if "tm" in s and sync_clock(s["tm"]):
                 clock_drawn = -100.0
 
-        claude = claude_wanted(snap, snap_rx, now)
+        session = session_wanted(snap, snap_rx, now)
         music = music_playing(snap, snap_rx, now)
-        buddy.set_music_view(music and not claude)
-        want = claude or music
-        if want != showing_claude:
-            showing_claude = want
+        buddy.set_music_view(music and not session)
+        want = session or music
+        if want != showing_buddy:
+            showing_buddy = want
+            display.auto_refresh = not want
             print("screen:", "buddy" if want else "weather")
             buddy.hidden = not want
             gfx.hidden = want
@@ -158,14 +183,14 @@ while True:
                 pixel[0] = 0
                 clock_drawn = -100.0
 
-        if showing_claude:
+        if showing_buddy:
             if now - gc_at > 1.0:                # small, regular clean-ups
                 gc.collect()
                 gc_at = now
                 if now - mem_report_at > 300:
                     print("mem free:", gc.mem_free())
                     mem_report_at = now
-            if claude and now - touch_at >= TOUCH_EVERY:   # taps only on Claude screens
+            if session and now - touch_at >= TOUCH_EVERY:   # taps only on session screens
                 touch_at = now
                 pressed = touch.touch_point is not None
                 if pressed and not touching and now - tap_at >= TAP_GAP:
@@ -174,7 +199,11 @@ while True:
                 touching = pressed
             buddy.tick(now)
             pixel[0] = buddy.pixel_color(now)
-            time.sleep(0.03)
+            # Present one complete pose, then wait only for the unused budget.
+            display.refresh()
+            remaining = FRAME_MS - ((supervisor.ticks_ms() - frame) & TICKS_MASK)
+            if remaining > 0:
+                time.sleep(remaining / 1000)
             continue
 
         # ---- weather mode: data and time arrive with the bridge snapshots ----

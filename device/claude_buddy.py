@@ -1,7 +1,8 @@
-"""Animated "Claude buddy" screen for the PyPortal (320x240).
+"""Animated coding-buddy screen for the PyPortal (320x240).
 
-ClaudeBuddy is a displayio.Group. Feed it state snapshots from the host bridge
-with update(), and call tick() every frame to animate.
+ClaudeBuddy (name kept for import compatibility) is a displayio.Group that
+draws a CRT robot. Feed it state snapshots from the host bridge with
+update(), and call tick() every frame to animate.
 """
 import math
 import displayio
@@ -72,8 +73,11 @@ def Triangle(x0, y0, x1, y1, x2, y2, fill=None):  # pylint: disable=invalid-name
     return vectorio.Polygon(pixel_shader=pal(fill), points=[(x0, y0), (x1, y1), (x2, y2)],
                             x=0, y=0)
 
-ORANGE = 0xD97757
-ORANGE_DK = 0xA9553A
+SHELL = 0xD8D0C0          # beige CRT casing
+LIMB = 0x9C9484           # arms, feet, hands, rivets, antenna stem
+VISOR = 0x0F1D16
+SCAN = 0x152A20           # visor scan lines
+PHOSPHOR = 0x4CFF8A       # eyes (always) and the hello color
 INK = 0x1B1B1F
 WHITE = 0xF2F0EA
 GREY = 0x8A8F98
@@ -84,7 +88,7 @@ PHONES = 0x2B2F36
 
 # mode -> (verb, color, prop, eyes, mouth, bob_speed, bob_amp)
 MODES = {
-    "hello":      ("Hello!",      ORANGE,   "wave",    "happy",  "smile", 3.0, 3),
+    "hello":      ("Hello!",      PHOSPHOR, "wave",    "happy",  "smile", 3.0, 3),
     "thinking":   ("Thinking",    0xB39DDB, "bubble",  "open",   "flat",  2.0, 2),
     "read":       ("Reading",     0x4FC3F7, "page",    "open",   "flat",  4.0, 2),
     "web":        ("Browsing",    0x4DD0E1, "globe",   "open",   "flat",  4.0, 2),
@@ -122,6 +126,7 @@ CHAT = ("lgtm", "ship it", "brb", "nice!", "coffee?", "tests ok", "merged",
 CHAT_EVERY = 2.4          # s per speech bubble (shown for most of it)
 
 BX, BY = 110, 50          # buddy body origin (top-left)
+MUSIC_X, MUSIC_Y = BX - 12, BY - 21  # include arms and antenna in the cached pose
 SPIN = "|/-\\"
 TERM_GREEN = 0x33FF66
 CMDS = ("ls -la", "git diff", "pytest -q", "make", "grep TODO", "npm test")
@@ -187,7 +192,7 @@ def _pencil():
     g.append(Rect(0, 19, 2, 2, fill=INK))
     g.append(Triangle(15, 2, 19, 6, 21, 4, fill=pink))
     g.append(Triangle(15, 2, 21, 4, 17, 0, fill=pink))
-    g.append(RoundRect(6, 9, 11, 9, 4, fill=ORANGE_DK))   # the buddy's hand
+    g.append(RoundRect(6, 9, 11, 9, 4, fill=LIMB))   # the buddy's hand
     return g
 
 
@@ -203,9 +208,9 @@ class ClaudeBuddy(displayio.Group):
     def __init__(self):
         super().__init__()
         self.mode = "hello"
-        self.claude_mode = "hello"
+        self.session_mode = "hello"
         self.music = None         # {"t": title, "a": artist} while Spotify plays
-        self.music_view = False   # True: Claude idle, show the listening screen
+        self.music_view = False   # True: sessions idle, show the listening screen
         self.snap = {}
         self.snap_at = 0.0
         self._next_blink = 3.0
@@ -217,7 +222,7 @@ class ClaudeBuddy(displayio.Group):
         self._proj_chars = 38     # header room for the project name
 
         # ---- header ---------------------------------------------------
-        self.project = _label("Claude Code", GREY, 1, (0.0, 0.5), (6, 10))
+        self.project = _label("Coding buddy", GREY, 1, (0.0, 0.5), (6, 10))
         self.append(self.project)
         self.dot = Circle(250, 10, 4, fill=GREY)
         self.append(self.dot)
@@ -228,16 +233,26 @@ class ClaudeBuddy(displayio.Group):
         # ---- buddy ----------------------------------------------------
         self.buddy = displayio.Group(x=BX, y=BY)
         self.append(self.buddy)
-        self.arm_l = Rect(-12, 36, 14, 10, fill=ORANGE_DK)
-        self.arm_r = Rect(98, 36, 14, 10, fill=ORANGE_DK)
-        self.buddy.append(self.arm_l)
-        self.buddy.append(self.arm_r)
-        self.buddy.append(Rect(18, 76, 16, 12, fill=ORANGE_DK))
-        self.buddy.append(Rect(66, 76, 16, 12, fill=ORANGE_DK))
+        # layering: band, arms, antenna, feet, body, visor, headphone cups, face
         self.band = RoundRect(-4, -12, 108, 44, 20, outline=PHONES, stroke=4)
         self.buddy.append(self.band)
-        self.body = RoundRect(0, 0, 100, 80, 18, fill=ORANGE)
+        self.arm_l = RoundRect(-12, 36, 14, 10, 4, fill=LIMB)
+        self.arm_r = RoundRect(98, 36, 14, 10, 4, fill=LIMB)
+        self.buddy.append(self.arm_l)
+        self.buddy.append(self.arm_r)
+        self.buddy.append(Rect(73, -12, 3, 13, fill=LIMB))           # antenna stem
+        self.antenna = Circle(74, -16, 5, fill=PHOSPHOR)             # mode-colored light
+        self.buddy.append(self.antenna)
+        self.buddy.append(RoundRect(18, 76, 20, 12, 4, fill=LIMB))   # feet
+        self.buddy.append(RoundRect(62, 76, 20, 12, 4, fill=LIMB))
+        self.body = RoundRect(0, 0, 100, 80, 16, fill=SHELL)
         self.buddy.append(self.body)
+        self.buddy.append(RoundRect(12, 14, 76, 36, 14, fill=VISOR))
+        for x in (8, 92):                                            # rivets
+            for y in (8, 72):
+                self.buddy.append(Circle(x, y, 2, fill=LIMB))
+        for y in (20, 28, 36, 44):
+            self.buddy.append(Rect(16, y, 68, 1, fill=SCAN))
         self.cups = displayio.Group()
         for x in (-9, 95):
             self.cups.append(RoundRect(x, 8, 14, 28, 5, fill=PHONES))
@@ -246,20 +261,22 @@ class ClaudeBuddy(displayio.Group):
         self.band.hidden = self.cups.hidden = True
 
         self.eyes_open = displayio.Group()
-        self.eyes_open.append(RoundRect(26, 22, 12, 22, 5, fill=INK))
-        self.eyes_open.append(RoundRect(62, 22, 12, 22, 5, fill=INK))
+        self.eyes_open.append(Circle(35, 32, 7, fill=PHOSPHOR))
+        self.eyes_open.append(Circle(65, 32, 7, fill=PHOSPHOR))
         self.eyes_closed = displayio.Group()
-        self.eyes_closed.append(Rect(24, 34, 16, 4, fill=INK))
-        self.eyes_closed.append(Rect(60, 34, 16, 4, fill=INK))
+        self.eyes_closed.append(RoundRect(27, 31, 16, 4, 2, fill=PHOSPHOR))
+        self.eyes_closed.append(RoundRect(57, 31, 16, 4, 2, fill=PHOSPHOR))
         self.eyes_happy = displayio.Group()
-        for x in (24, 60):
-            self.eyes_happy.append(Triangle(x, 40, x + 8, 26, x + 16, 40, fill=INK))
-            self.eyes_happy.append(Triangle(x + 4, 41, x + 8, 33, x + 12, 41, fill=ORANGE))
-        self.mouth_flat = Rect(42, 56, 16, 4, fill=INK)
-        self.mouth_o = Circle(50, 60, 6, fill=INK)
+        for x in (27, 57):
+            self.eyes_happy.append(Triangle(x, 38, x + 8, 25, x + 16, 38, fill=PHOSPHOR))
+            self.eyes_happy.append(Triangle(x + 4, 39, x + 8, 32, x + 12, 39, fill=VISOR))
+        self.mouth_flat = displayio.Group()                          # speaker grille
+        for y in (58, 62, 66):
+            self.mouth_flat.append(Rect(40, y, 20, 2, fill=INK))
+        self.mouth_o = Circle(50, 62, 5, fill=INK)
         self.mouth_smile = displayio.Group()
-        self.mouth_smile.append(RoundRect(40, 52, 20, 12, 6, fill=INK))
-        self.mouth_smile.append(Rect(40, 52, 20, 5, fill=ORANGE))
+        self.mouth_smile.append(RoundRect(40, 56, 20, 11, 5, fill=INK))
+        self.mouth_smile.append(Rect(40, 56, 20, 4, fill=SHELL))
         self._eyes = {"open": self.eyes_open, "closed": self.eyes_closed,
                       "happy": self.eyes_happy}
         self._mouths = {"flat": self.mouth_flat, "o": self.mouth_o,
@@ -267,7 +284,7 @@ class ClaudeBuddy(displayio.Group):
         for part in list(self._eyes.values()) + list(self._mouths.values()):
             part.hidden = True
             self.buddy.append(part)
-        self.chin_hand = RoundRect(58, 60, 15, 11, 5, fill=ORANGE_DK)   # thinking
+        self.chin_hand = RoundRect(58, 60, 15, 11, 5, fill=LIMB)   # thinking
         self.chin_hand.hidden = True
         self.buddy.append(self.chin_hand)
 
@@ -311,8 +328,8 @@ class ClaudeBuddy(displayio.Group):
         g.append(Rect(KB_X + 37, KB_Y + 13, 50, 5, fill=0x6B7280))
         self.key_lit = Rect(0, KB_Y + 4, 10, 6, fill=WHITE)
         g.append(self.key_lit)
-        self.hand_l = RoundRect(KB_X + 26, KB_Y - 6, 18, 11, 5, fill=ORANGE_DK)
-        self.hand_r = RoundRect(KB_X + 80, KB_Y - 6, 18, 11, 5, fill=ORANGE_DK)
+        self.hand_l = RoundRect(KB_X + 26, KB_Y - 6, 18, 11, 5, fill=LIMB)
+        self.hand_r = RoundRect(KB_X + 80, KB_Y - 6, 18, 11, 5, fill=LIMB)
         g.append(self.hand_l)
         g.append(self.hand_r)
         self.props["term"] = g
@@ -353,9 +370,12 @@ class ClaudeBuddy(displayio.Group):
         self.minis = []
         for i in range(2):
             m = displayio.Group(x=i * 36)
-            m.append(RoundRect(0, 0, 24, 18, 6, fill=ORANGE))
-            m.append(Rect(6, 5, 3, 6, fill=INK))
-            m.append(Rect(15, 5, 3, 6, fill=INK))
+            m.append(Rect(16, -3, 2, 5, fill=LIMB))
+            m.append(Circle(17, -4, 2, fill=PHOSPHOR))
+            m.append(RoundRect(0, 0, 24, 18, 4, fill=SHELL))
+            m.append(RoundRect(3, 4, 18, 8, 3, fill=VISOR))
+            m.append(Rect(7, 6, 3, 3, fill=PHOSPHOR))
+            m.append(Rect(14, 6, 3, 3, fill=PHOSPHOR))
             self.minis.append(m)
             g.append(m)
         self.props["minis"] = g
@@ -430,12 +450,15 @@ class ClaudeBuddy(displayio.Group):
         self.cooler_minis = []
         for _ in range(4):
             m = displayio.Group(y=MINI_Y)
-            m.append(Rect(5, 22, 6, 7, fill=ORANGE_DK))
-            m.append(Rect(19, 22, 6, 7, fill=ORANGE_DK))
-            m.append(RoundRect(0, 0, 30, 24, 7, fill=ORANGE))
+            m.append(Rect(5, 22, 6, 7, fill=LIMB))
+            m.append(Rect(19, 22, 6, 7, fill=LIMB))
+            m.append(Rect(21, -5, 2, 6, fill=LIMB))
+            m.append(Circle(22, -6, 2, fill=PHOSPHOR))
+            m.append(RoundRect(0, 0, 30, 24, 6, fill=SHELL))
+            m.append(RoundRect(3, 4, 24, 12, 4, fill=VISOR))
             eyes = displayio.Group()
-            eyes.append(Rect(8, 7, 3, 7, fill=INK))
-            eyes.append(Rect(19, 7, 3, 7, fill=INK))
+            eyes.append(Rect(8, 7, 4, 5, fill=PHOSPHOR))
+            eyes.append(Rect(18, 7, 4, 5, fill=PHOSPHOR))
             m.append(eyes)
             self.cooler_minis.append((m, eyes))
             g.append(m)
@@ -456,7 +479,7 @@ class ClaudeBuddy(displayio.Group):
             self.append(p)
 
         # ---- status text ----------------------------------------------
-        self.verb = _label("Hello!", ORANGE, 3, (0.5, 0.5), (160, 164))
+        self.verb = _label("Hello!", PHOSPHOR, 3, (0.5, 0.5), (160, 164))
         self.append(self.bulb)
         self.append(self.verb)
         self.detail = _label(" ", WHITE, 2, (0.5, 0.5), (160, 200))
@@ -470,7 +493,45 @@ class ClaudeBuddy(displayio.Group):
             self.dots.append(c)
             self.append(c)
 
+        self._music_pose = None
         self._apply_mode("hello")
+
+    def cache_music_pose(self, display):
+        """Capture the fixed listening pose once at startup, before the first refresh.
+
+        Moving the entire vector group redraws dozens of overlapping regions.
+        A 4-bit tile costs about 7 KB and moves as one region. Notes and song
+        text still animate independently. The desktop renderer uses the vectors.
+        """
+        self._apply_mode("music")
+        self.band.hidden = self.cups.hidden = False
+        self.props["notes"].hidden = True
+        bitmap = displayio.Bitmap(124, 109, 16)
+        palette = displayio.Palette(16)
+        indexes = {}
+        row = bytearray(display.width * 2)
+        for y in range(bitmap.height):
+            display.fill_row(MUSIC_Y + y, row)
+            for x in range(bitmap.width):
+                pos = (MUSIC_X + x) * 2
+                # PyPortal rows are big-endian RGB565; Palette takes RGB888.
+                rgb = (row[pos] << 8) | row[pos + 1]
+                if rgb not in indexes:
+                    i = len(indexes)
+                    indexes[rgb] = i
+                    palette[i] = ((rgb & 0xF800) << 8) | ((rgb & 0x07E0) << 5) | ((rgb & 31) << 3)
+                bitmap[x, y] = indexes[rgb]
+        self._music_pose = displayio.TileGrid(bitmap, pixel_shader=palette, x=MUSIC_X, y=MUSIC_Y)
+        self.insert(self.index(self.buddy) + 1, self._music_pose)
+        self.band.hidden = self.cups.hidden = True
+        self._apply_mode("hello")
+
+    def rebase(self, seconds):
+        """Keep running timers relative to the new animation clock origin."""
+        self.snap_at -= seconds
+        self._cmd_at -= seconds
+        self._next_blink -= seconds
+        self._bulb_until -= seconds
 
     # ------------------------------------------------------------------
     def _apply_mode(self, mode):
@@ -492,8 +553,12 @@ class ClaudeBuddy(displayio.Group):
         self.arm_r.hidden = mode in ("bash", "edit", "plan", "thinking")  # pencil / chin
         self.chin_hand.hidden = mode != "thinking"
         self.buddy.x = BX
-        self.buddy.hidden = mode == "cooler"     # the minis take over
-        self.body.pixel_shader = pal(ORANGE)
+        cached = mode == "music" and self._music_pose is not None
+        self.buddy.hidden = mode == "cooler" or cached
+        if self._music_pose is not None:
+            self._music_pose.hidden = not cached
+        self.body.pixel_shader = pal(SHELL)
+        self.antenna.pixel_shader = pal(color)
         self.verb.color = color
         self.dot.pixel_shader = pal(color)
         self.state_word.color = color
@@ -530,7 +595,7 @@ class ClaudeBuddy(displayio.Group):
         mode = snap.get("m", "tool")
         if mode not in MODES or mode == "music":
             mode = "tool"
-        self.claude_mode = mode
+        self.session_mode = mode
         key = (snap.get("c"), snap.get("n"))
         if key != self._cmd_key:          # a new command: start typing it
             self._cmd_key = key
@@ -559,13 +624,13 @@ class ClaudeBuddy(displayio.Group):
         self._proj_chars = (x0 - 18) // 6 if n else 38
 
     def set_music_view(self, on):
-        """on: Claude is idle but music plays, so show the listening screen."""
+        """on: all sessions are idle but music plays, so show the listening screen."""
         on = bool(on and self.music)
         if on == self.music_view:
             return
         self.music_view = on
         self._draw_dots(self.snap.get("sd", ""), self.snap.get("sf", -1))
-        self._apply_mode("music" if on else self.claude_mode)
+        self._apply_mode("music" if on else self.session_mode)
         self._last_footer = -1
         self._last_text = -1
 
@@ -589,7 +654,7 @@ class ClaudeBuddy(displayio.Group):
             _set_text(self.project, "~ " + _marquee(song, self._proj_chars - 2, now))
             self.project.color = GREEN
         else:
-            _set_text(self.project, _fit(s.get("p", "") or "Claude Code", self._proj_chars))
+            _set_text(self.project, _fit(s.get("p", "") or "Coding buddy", self._proj_chars))
             self.project.color = GREY
 
     # ---- page helpers ----------------------------------------------------
@@ -712,11 +777,25 @@ class ClaudeBuddy(displayio.Group):
         _, _, prop, eyes, _, speed, amp = MODES[mode]
 
         # bob
-        self.buddy.y = BY + int(math.sin(now * speed) * amp)
-        if mode == "compact":
-            self.buddy.x = BX + (int(now * 30) % 3) - 1
-        elif mode == "music":
-            self.buddy.x = BX + int(math.sin(now * 2.5) * 6)
+        bob = int(math.sin(now * speed) * amp)
+        if mode == "music":
+            sway = int(math.sin(now * 2.5) * 6)
+            if self._music_pose is not None:
+                # Avoid redrawing both the scrolling title and the entire robot
+                # in one refresh. Notes keep moving; the next pose uses real time.
+                scrolling = (int(now * 4) != self._last_text and self._last_text != -1
+                             and (len(self.music.get("t") or "") > 17
+                                  or len(self.music.get("a") or "") > 26))
+                if not scrolling:
+                    self._music_pose.x = MUSIC_X + sway
+                    self._music_pose.y = MUSIC_Y + bob
+            else:
+                self.buddy.x = BX + sway
+                self.buddy.y = BY + bob
+        else:
+            self.buddy.y = BY + bob
+            if mode == "compact":
+                self.buddy.x = BX + (int(now * 30) % 3) - 1
 
         # blink + gaze
         if eyes == "open":
@@ -817,7 +896,7 @@ class ClaudeBuddy(displayio.Group):
                 self.sign.x = 240 + int(math.sin(now * 16) * 4)
                 self.sign.y = 46 - int(abs(math.sin(now * 7)) * 4)
                 on = int(now * 3) % 2
-                self.body.pixel_shader = pal(YELLOW if on else ORANGE)
+                self.body.pixel_shader = pal(YELLOW if on else SHELL)
                 for i, r in enumerate(self.bursts):
                     r.hidden = (i + int(now * 6)) % 2 == 0
             else:
@@ -866,7 +945,7 @@ class ClaudeBuddy(displayio.Group):
             parts = []
             if self.music_view:
                 s = {}
-                parts.append("Claude is resting")
+                parts.append("All sessions idle")
             if "ov" in s:
                 left = max(0, int(s["ov"] - lag))
                 parts.append("manual %d:%02d" % (left // 60, left % 60))

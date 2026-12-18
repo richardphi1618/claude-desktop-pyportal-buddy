@@ -1,12 +1,14 @@
-# Claude Desktop Buddy (PyPortal)
+# Desktop Buddy (PyPortal)
 
-An animated buddy on an Adafruit PyPortal that shows what Claude Code and
-OpenCode are doing (either one, or both at once).
-When Claude has been idle for 3 minutes, the screen falls back to a weather
-display. The PyPortal doesn't use Wi-Fi: the bridge on the PC fetches the weather
-and the local time and sends both over USB. While Spotify is playing, the buddy wears headphones. If
-Claude is idle, the screen shows the buddy listening, with the song and artist,
-instead of the weather.
+An animated CRT robot on an Adafruit PyPortal shows what Claude Code and
+OpenCode are doing (either one, or both at once). Its eyes stay phosphor green
+while the antenna light matches the color of the current activity label.
+
+After 3 minutes of inactivity, the screen falls back to the weather. The PC
+bridge fetches the weather and local time and sends both over USB, so the
+PyPortal doesn't need Wi-Fi. While Spotify is playing, the robot wears
+headphones. When all sessions are idle, it shows the song and artist instead
+of the weather.
 
 ```mermaid
 flowchart LR
@@ -58,9 +60,9 @@ to the next session.
 - `host/pyportal_hook.py`: registered for the SessionStart, UserPromptSubmit, Pre/PostToolUse, Notification, Stop, SubagentStop, PreCompact and SessionEnd hooks in `~/.claude/settings.json`. It also starts the bridge if it isn't running.
 - `host/opencode-plugin/`: the OpenCode equivalent of the hook (see [OpenCode](#opencode)).
 - Spotify: the bridge reads Windows' now-playing info (the same info as the volume flyout), so Spotify has to be playing on this PC. It needs `python.exe -m pip install winrt-Windows.Media.Control winrt-Windows.Foundation winrt-Windows.Foundation.Collections`. Without those packages the bridge still runs, just without music. To watch other players, change `MUSIC_APPS` in `pyportal_bridge.py`.
-- Weather: the bridge fetches OpenWeather every 10 minutes. It needs `host/weather_config.json` (gitignored), containing `{"token": "<OpenWeather API key>", "location": "Richmond,US", "units": "imperial"}` (`units` can be `metric`). Without that file the bridge still runs, but the weather screen stays on "Waiting for weather". The bridge also sends the PC's local time, which sets the PyPortal's clock. Weather updates only arrive while the bridge is running, and a Claude Code hook starts the bridge.
+- Weather: the bridge fetches OpenWeather every 10 minutes. It needs `host/weather_config.json` (gitignored), containing `{"token": "<OpenWeather API key>", "location": "Richmond,US", "units": "imperial"}` (`units` can be `metric`). Without that file the bridge still runs, but the weather screen stays on "Waiting for weather". The bridge also sends the PC's local time, which sets the PyPortal's clock. Weather updates only arrive while the bridge is running.
 - `host/start_bridge.sh`: start the bridge. Use `--stop` to stop it, or `--fg` to run it in the foreground. Log: `~/.claude/pyportal/bridge.log` (includes everything the PyPortal prints).
-- `host/autostart.sh`: start the bridge when Windows starts, so the weather shows before you open Claude Code. `install` adds a systemd user service (`pyportal-bridge.service`, restarts the bridge if it exits) with linger on, and puts `pyportal-wsl-keepalive.vbs` in the Windows Startup folder. That script boots WSL at logon and keeps it running, because WSL shuts down an idle distro. `status` shows the service, and `uninstall` removes both.
+- `host/autostart.sh`: start the bridge when Windows starts, so the weather shows before you start a session. `install` adds a systemd user service (`pyportal-bridge.service`, restarts the bridge if it exits) with linger on, and puts `pyportal-wsl-keepalive.vbs` in the Windows Startup folder. That script boots WSL at logon and keeps it running, because WSL shuts down an idle distro. `status` shows the service, and `uninstall` removes both.
 - `tools/render_gifs.py`: renders the animations to `docs/animations/` on your computer, no PyPortal needed. It runs the real `device/claude_buddy.py` and draws it with Pillow. Run `python3 -m venv .venv && .venv/bin/pip install pillow` once, then `.venv/bin/python tools/render_gifs.py` (add scene names to render just those). Re-run it after changing an animation.
 - `pyportal_backup_*/`: the original device contents. It includes `secrets.py` (Wi-Fi password and API key), so don't commit or share it.
 
@@ -77,16 +79,16 @@ GIFs of every state are in [docs/animations](docs/animations/README.md).
 | Editing / Planning | Edit, Write / TodoWrite | writes the page with a pencil; full pages slide away |
 | Running | Bash | types the real command on a keyboard; output scrolls in |
 | Browsing | WebFetch, WebSearch | spinning globe |
-| Delegating | Agent / Task | bouncing mini-buddies |
+| Delegating | Agent / Task | bouncing mini robots |
 | Needs you! | permission prompt | hops, flaps arms, waves a `!` sign, flashes yellow, NeoPixel blinks |
 | Your turn | idle notification | `?` |
 | All done | Stop | happy face, sparkles |
 | Goodnight | session end | zzz |
-| Break time | 2+ sessions, all idle | mini buddies (one per session) chat around a water cooler; bubbles glug, a drip falls, one sips from a cup |
-| Listening | Spotify playing, Claude idle | headphones, swaying, floating notes, song + artist |
+| Break time | 2+ sessions, all idle | up to four mini robots chat around a water cooler; bubbles glug, a drip falls, one sips from a cup |
+| Listening | Spotify playing, all sessions idle | headphones, swaying, floating notes, song + artist |
 
 ## Multiple sessions
-The bridge tracks every Claude Code session and shows one at a time:
+The bridge tracks sessions from both tools and shows one at a time:
 - **Priority**: needs approval > finished but not yet shown > waiting for your reply > working > idle. A higher-priority session takes the screen straight away.
 - **Hold**: a session keeps the screen for at least 5 s before another session of equal priority can take over. A finished session shows "All done" for 10 s before it counts as seen.
 - **Dots**: with more than one live session, the header shows one dot per session (yellow = needs you, green = done, white = your turn, blue = working, grey = idle). The bigger dot is the session on screen.

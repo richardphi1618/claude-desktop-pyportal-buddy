@@ -47,7 +47,7 @@ WAIT_NTYPES = ("idle_prompt", "elicitation_dialog")
 LIVE_FOR = 600                # s without events before a session drops off the dots
 MAX_DOTS = 8
 IDLE_MODES = ("done", "waiting", "bye", "hello")
-# mirror of claude_wanted() in device/code.py: how long each state stays on screen
+# mirror of session_wanted() in device/code.py: how long each state stays on screen
 WORK_MODES = ("read", "web", "edit", "bash", "agent", "plan", "tool", "compact")
 THINK_SHOWN = 300
 BUSY_SHOWN = 1800
@@ -111,7 +111,7 @@ class Session:
         self.shown_done = None    # when its "All done" first reached the screen
 
     def visible(self, now):
-        """Would the device show this session? (Same rules as claude_wanted().)"""
+        """Would the device show this session? (Same rules as session_wanted().)"""
         age = now - self.last
         if self.mode == "thinking":
             return age < THINK_SHOWN
@@ -214,7 +214,9 @@ class Model:
                 ask = ev.get("ask") or s.pending   # "ask": an OpenCode subagent's request
                 s.detail = ("OK? " + ask) if ask else msg
             elif ntype in WAIT_NTYPES or not ntype:
-                s.mode, s.detail = "waiting", msg or "waiting for you"
+                if msg.rstrip(".") in ("Claude is waiting for you", "Claude is waiting for your input"):
+                    msg = ""
+                s.mode, s.detail = "waiting", msg or "Waiting for your reply"
             # other types (agent_completed, auth_success, ...) don't need you
         elif name == "Stop":
             s.mode, s.detail = "done", "%d tools used" % s.tools
@@ -229,9 +231,9 @@ class Model:
         for sid in [k for k, v in self.sessions.items() if now - v.last > FORGET_AFTER]:
             del self.sessions[sid]
         if not self.sessions:
-            snap = {"m": "bye", "age": 99999}     # no Claude: music/weather only
+            snap = {"m": "bye", "age": 99999}     # no sessions: music/weather only
         else:
-            snap = self._claude_snapshot(now)
+            snap = self._session_snapshot(now)
         if self.music:
             snap["mu"] = self.music
         if self.weather:
@@ -301,7 +303,7 @@ class Model:
         """Every live session is idle: the minis gather at the water cooler."""
         counts = {}
         for s in live:
-            name = s.project or "Claude Code"
+            name = s.project or "Coding buddy"
             counts[name] = counts.get(name, 0) + 1
         names = ", ".join(n if c == 1 else "%s x%d" % (n, c) for n, c in counts.items())
         return {
@@ -325,7 +327,7 @@ class Model:
             return cur.shown_done + DONE_HOLD
         return self.focus_since + MIN_HOLD
 
-    def _claude_snapshot(self, now):
+    def _session_snapshot(self, now):
         pick = self._choose(now)
         live = self._live(now, pick)
         if (not self.override_until and len(live) >= 2

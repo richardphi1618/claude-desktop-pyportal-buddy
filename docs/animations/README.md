@@ -13,8 +13,8 @@ Rendered from `device/claude_buddy.py` by `tools/render_gifs.py` (regenerate aft
 | **Delegating: Agent**<br>![agent](agent.gif) | **Using a tool: anything else**<br>![tool](tool.gif) |
 | **Needs you!: permission prompt**<br>![permission](permission.gif) | **Your turn: idle notification**<br>![waiting](waiting.gif) |
 | **All done: Stop**<br>![done](done.gif) | **Compacting: PreCompact**<br>![compact](compact.gif) |
-| **Goodnight: session end**<br>![bye](bye.gif) | **Listening: Spotify playing, Claude idle**<br>![music](music.gif) |
-| **Headphones on while Claude works**<br>![music_working](music_working.gif) |  |
+| **Goodnight: session end**<br>![bye](bye.gif) | **Listening: Spotify playing, all sessions idle**<br>![music](music.gif) |
+| **Headphones on while working**<br>![music_working](music_working.gif) |  |
 
 ## Multiple sessions
 
